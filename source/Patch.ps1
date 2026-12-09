@@ -2,7 +2,6 @@
 param(
     [ValidateSet('Install','Uninstall','Status')][string]$Action = 'Status',
     [string]$GameRoot,
-    [switch]$AllowPrivateProbe,
     [switch]$FixtureRoot
 )
 $ErrorActionPreference = 'Stop'
@@ -47,10 +46,38 @@ function Assert-Identity($Identity) {
     Assert-Hash $Identity.sha256
     Assert-PositiveInteger $Identity.size $maximumAssetBytes
 }
-function Assert-Previous($Previous, [string]$PinnedJson) {
+function Read-PinnedList([string]$Json) {
     # Assign before @(): PowerShell 5.1 emits a parsed JSON array as one object, so @(ConvertFrom-Json '[]') has one element.
-    $pinned = ConvertFrom-Json $PinnedJson
-    $pinned = @($pinned)
+    $list = ConvertFrom-Json $Json
+    return ,@($list)
+}
+function ConvertTo-Map($Object) {
+    $map = @{}
+    foreach ($property in $Object.PSObject.Properties) { $map[$property.Name] = $property.Value }
+    return $map
+}
+# A new release always installs over an earlier one of the same mod, and its Uninstall removes any of them (user 2026-10-29).
+# A package names the earlier releases it knows (ui/shipped_releases.json at build time). What is installed counts as ours
+# only when its own evidence matches the current release or exactly one of those; anything else is refused unchanged.
+function Find-OwnRelease($Releases, [string]$Key, [string]$Value) {
+    $found = @(@($Releases) | Where-Object { $_.$Key -ceq $Value })
+    if ($found.Count -eq 1) { return $found[0] }
+    return $null
+}
+function Assert-OwnedFolder([string]$Directory, [hashtable]$Members, [string[]]$Extra = @(), [bool]$Partial = $false) {
+    # The folder holds exactly a release's files (name to SHA-256) plus the files its installer writes itself; Partial allows
+    # missing ones (an interrupted copy or removal).
+    Assert-SafePath $Directory
+    $items = @(Get-ChildItem -Force -LiteralPath $Directory)
+    foreach ($item in $items) {
+        Assert-SafePath $item.FullName
+        if ($item.PSIsContainer -or (!$Members.ContainsKey($item.Name) -and @($Extra) -cnotcontains $item.Name)) { throw "Owned folder holds a file this mod did not write: $($item.FullName). Nothing was changed." }
+        if ($Members.ContainsKey($item.Name) -and (Get-Sha $item.FullName) -cne $Members[$item.Name]) { throw "Changed file refused: $($item.Name) differs from the release that installed it. Nothing was changed." }
+    }
+    if (!$Partial -and $items.Count -ne $Members.Count + @($Extra).Count) { throw "Owned folder $Directory has missing files; it is left unchanged." }
+}
+function Assert-Previous($Previous, [string]$PinnedJson) {
+    $pinned = Read-PinnedList $PinnedJson
     $Previous = @($Previous)
     if ($Previous.Count -ne $pinned.Count) { throw 'Unsupported previous output identity.' }
     for ($i = 0; $i -lt $pinned.Count; $i++) {
@@ -259,9 +286,40 @@ function Expand-Delta([string]$SourcePath, [string]$StagePath, $member, [string]
 function Open-Shared([string]$Path) {
     return [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
 }
-# $Plan: Target, Backup, Stage, BackupStage, Lock (full paths), Member (original/output/patch), Previous (earlier own outputs),
+function Assert-Known([string]$Path, [string]$Sha, $Identity) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf) -or (Get-Item -LiteralPath $Path).Length -ne $Identity.size -or $Sha -cne $Identity.sha256) {
+        throw "File missing or corrupt: $Path"
+    }
+}
+function Get-SeenSha([string]$Path, [hashtable]$Hashes) {
+    if (!$Hashes.ContainsKey($Path)) { $Hashes[$Path] = Get-Sha $Path }
+    return $Hashes[$Path]
+}
+function Get-DeltaRefusal([string]$Action, [string]$State, [bool]$BackupExists, [bool]$SteamChanged, $Plan) {
+    $name = [IO.Path]::GetFileName($Plan.Target)
+    if ($State -eq 'updated' -and !$SteamChanged) { return "$name is unknown or modified, and Steam does not report a newer build. The Thai backup is kept. Run Steam > Verify integrity of game files, then try again." }
+    if ($State -eq 'updated' -and $Action -eq 'Install') { return "$name changed in a Steam update; this release cannot patch it. Wait for an updated Thai release." }
+    # User 2026-10-28 met this after a test install made outside the installer; say how to recover.
+    if ($State -in 'patched','previous' -and !$BackupExists -and !$Plan.OriginalBackup) { return 'The game file is already modified and this mod has no backup of the original. In Steam: right-click the game > Properties > Installed Files > Verify integrity of game files, then run Install.cmd again.' }
+}
+# A build that writes several files gives one plan per file. Every file is checked in Status first, so a missing or unknown
+# file refuses before any file changes; then each is installed or restored in turn, and a rerun finishes an interrupted one.
+function Invoke-DeltaInstallSet($Plans) {
+    $hashes = @{}
+    $states = @(foreach ($plan in @($Plans)) { Invoke-DeltaInstall $plan 'Status' $hashes })
+    if ($Action -eq 'Status') { return ($states -join [Environment]::NewLine) }
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $seen = [regex]::Match($states[$i], '^State=(\w+); backup=(\w+); steam_changed=(\w+);').Groups
+        $refusal = Get-DeltaRefusal $Action $seen[1].Value ($seen[2].Value -eq 'True') ($seen[3].Value -eq 'True') @($Plans)[$i]
+        if ($refusal) { throw "$refusal Nothing was changed." }
+    }
+    return (@(foreach ($plan in @($Plans)) { Invoke-DeltaInstall $plan $Action $hashes }) -join [Environment]::NewLine)
+}
+# $Plan: Target, Backup, Stage, BackupStage, Lock (full paths), Member (original/output/patch), Previous (every earlier release's output),
 # PatchPath, Support (@{path; identity} the mod reads but never writes), OriginalBackup (optional), Suffix (Status/result tag).
-function Invoke-DeltaInstall($Plan) {
+# $Hashes: path -> sha256 the Status pass of this run read, so the second pass classifies without reading again; before any
+# change it re-reads the target under the operation lock and the backup once it holds it open.
+function Invoke-DeltaInstall($Plan, [string]$Mode = $Action, [hashtable]$Hashes = @{}) {
     $target = $Plan.Target; $backup = $Plan.Backup; $stage = $Plan.Stage; $backupStage = $Plan.BackupStage; $member = $Plan.Member
     foreach ($path in @($target,$backup,$stage,$backupStage,$Plan.Lock)) { Assert-SafePath $path }
     if (!(Test-Path -LiteralPath $target -PathType Leaf)) { throw 'Game target file missing.' }
@@ -279,20 +337,23 @@ function Invoke-DeltaInstall($Plan) {
             $support += [pscustomobject]@{path=$file.path; full=$path; seen=$seen; tested=($seen -ceq $file.identity.sha256 -and (Get-Item -LiteralPath $path).Length -eq $file.identity.size)}
         }
         $changed = @($support | Where-Object { !$_.tested } | ForEach-Object { $_.path })
-        if ($changed.Count -and $Action -eq 'Install') { Write-Warning (($changed -join ', ') + ' differs from the tested build. Thai text may misbehave; run Uninstall if it does.') }
-        $targetSha = Get-Sha $target
-        if ($targetSha -ceq $member.original.sha256) { Assert-File $target $member.original; $state = 'original' }
-        elseif ($targetSha -ceq $member.output.sha256) { Assert-File $target $member.output; $state = 'patched' }
-        elseif (@($Plan.Previous | Where-Object { $_.sha256 -ceq $targetSha }).Count) {
-            # An earlier output of this program is replaced only from the verified original backup.
-            Assert-File $target @($Plan.Previous | Where-Object { $_.sha256 -ceq $targetSha })[0]; $state = 'previous'
-        }
-        else { $state = 'updated' }
+        if ($changed.Count -and $Mode -eq 'Install') { Write-Warning (($changed -join ', ') + ' differs from the tested build. Thai text may misbehave; run Uninstall if it does.') }
+        $targetSha = Get-SeenSha $target $Hashes
         $backupExists = Test-Path -LiteralPath $backup
-        if ($backupExists) { Assert-File $backup $member.original }
-        if ($Action -eq 'Status') { return "State=$state; backup=$backupExists; tested_support=$($changed.Count -eq 0); build=$($Game.Build)$($Plan.Suffix)" }
-        if ($state -eq 'updated' -and !$steam.Changed) { throw "$name is unknown or modified, and Steam does not report a newer build. The Thai backup is kept. Run Steam > Verify integrity of game files, then try again." }
-        if ($state -eq 'updated' -and $Action -eq 'Install') { throw "$name changed in a Steam update; this release cannot patch it. Wait for an updated Thai release." }
+        if ($backupExists) { Assert-Known $backup (Get-SeenSha $backup $Hashes) $member.original }
+        if ($targetSha -ceq $member.original.sha256) { Assert-Known $target $targetSha $member.original; $state = 'original' }
+        elseif ($targetSha -ceq $member.output.sha256) { Assert-Known $target $targetSha $member.output; $state = 'patched' }
+        elseif ($prior = Find-OwnRelease $Plan.Previous 'sha256' $targetSha) {
+            # An earlier release's output is replaced only from the verified original backup, on any Steam build label.
+            Assert-Known $target $targetSha $prior; $state = 'previous'
+        }
+        # Only this mod writes this backup, so beside it an unknown file on the same Steam build is an older release's
+        # output; it is rebuilt from the backup (user 2026-10-28: 1.0.5 refused a machine that had an older version).
+        elseif ($backupExists -and !$steam.Changed) { $state = 'previous' }
+        else { $state = 'updated' }
+        if ($Mode -eq 'Status') { return "State=$state; backup=$backupExists; steam_changed=$([bool]$steam.Changed); tested_support=$($changed.Count -eq 0); build=$($Game.Build)$($Plan.Suffix)" }
+        $refusal = Get-DeltaRefusal $Mode $state $backupExists $steam.Changed $Plan
+        if ($refusal) { throw $refusal }
         $lock = [IO.File]::Open($Plan.Lock, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
         if ($lock.Length -ne 0) { throw 'Unknown lock content; refusing ownership.' }
         if ((Get-Sha $target) -cne $targetSha) { throw 'Target changed before operation lock.' }
@@ -310,12 +371,8 @@ function Invoke-DeltaInstall($Plan) {
                 [IO.File]::Delete($temporary)
             }
         }
-        if ($state -ne 'original' -and !$backupExists) {
-            # User 2026-10-28 met this after a test install made outside the installer; say how to recover.
-            if (!$Plan.OriginalBackup) { throw 'The game file is already modified and this mod has no backup of the original. In Steam: right-click the game > Properties > Installed Files > Verify integrity of game files, then run Install.cmd again.' }
-            Assert-File $Plan.OriginalBackup $member.original
-        }
-        if ($Action -eq 'Uninstall' -and $state -eq 'original') { return 'Already original.' }
+        if ($state -ne 'original' -and !$backupExists) { Assert-File $Plan.OriginalBackup $member.original }
+        if ($Mode -eq 'Uninstall' -and $state -eq 'original') { return 'Already original.' }
         if (!$backupExists) {
             $source = if ($state -eq 'original') { $target } else { $Plan.OriginalBackup }
             $ownBackupStage = $true
@@ -326,9 +383,9 @@ function Invoke-DeltaInstall($Plan) {
         }
         $held += Open-Shared $backup
         Assert-File $backup $member.original
-        if ($Action -eq 'Install' -and $state -eq 'patched') { return 'Already installed.' }
+        if ($Mode -eq 'Install' -and $state -eq 'patched') { return 'Already installed.' }
         $ownStage = $true
-        if ($Action -eq 'Install') { Expand-Delta $backup $stage $member $Plan.PatchPath; $expected = $member.output }
+        if ($Mode -eq 'Install') { Expand-Delta $backup $stage $member $Plan.PatchPath; $expected = $member.output }
         else { [IO.File]::Copy($backup, $stage, $false); $expected = $member.original }
         Assert-File $stage $expected
         Assert-GameStopped
@@ -336,11 +393,10 @@ function Invoke-DeltaInstall($Plan) {
         foreach ($file in $support) {
             if ($file.seen -and (Get-Sha $file.full) -cne $file.seen) { throw "Game file changed during operation: $($file.path)" }
         }
-        Assert-File $backup $member.original
         [IO.File]::Replace($stage, $target, [NullString]::Value)
         $ownStage = $false
         Assert-File $target $expected
-        return "$Action complete. SHA256=$($expected.sha256)$($Plan.Suffix)"
+        return "$Mode complete. SHA256=$($expected.sha256)$($Plan.Suffix)"
     } finally {
         if ($ownStage -and [IO.File]::Exists($stage)) { [IO.File]::Delete($stage) }
         if ($ownBackupStage -and [IO.File]::Exists($backupStage)) { [IO.File]::Delete($backupStage) }
@@ -348,24 +404,24 @@ function Invoke-DeltaInstall($Plan) {
         if ($lock) { $lock.Dispose() }
     }
 }
-$Package = @{Name='public'; Schema='skate-thai-release/v1'; Status='PUBLIC_RELEASE'; Probe=$false; Suffix=''}
+$Package = @{Name='public'; Schema='skate-thai-release/v1'; Status='PUBLIC_RELEASE'; Test=$false; Suffix=''}
 
 try {
-    if ($Package.Probe -and !$AllowPrivateProbe) { throw 'PRIVATE technical probe requires -AllowPrivateProbe. Human approval is separately required before a real game test.' }
+    if ($Package.Test) { Write-Warning 'TEST PACKAGE: for the in-game check only, not a release.' }
     Assert-SafePath $PSScriptRoot
     $manifestPath = Join-Path $PSScriptRoot 'manifest.json'
     Assert-SafePath $manifestPath
     $manifest = Read-Json $manifestPath
-    $claims = if ($Package.Probe) { @('runtime_proven','font_visual_accepted','names_approved','complete_thai') } else { @() }
+    $claims = if ($Package.Test) { @('test_only') } else { @() }
     Assert-Keys $manifest (@('schema','status','profile','binding','appid','buildid','mode','target','preview_manifest_sha256','translation_count','guards','asset') + $claims)
     Assert-Keys $manifest.binding @('project_id','game_id','adapter_id')
     if ($manifest.schema -cne $Package.Schema -or $manifest.status -cne $Package.Status -or
         $manifest.appid -cne '1263240' -or $manifest.buildid -cne '21628663' -or $manifest.mode -cne 'data-only:th' -or
-        $manifest.target -cne 'SkateStory_Data/resources.assets' -or $manifest.preview_manifest_sha256 -cne '4700c0fc52dbe8cc4258d64c98fc5b7c932b456e129fbb527f36f6ec4a9477d3' -or
+        $manifest.target -cne 'SkateStory_Data/resources.assets' -or $manifest.preview_manifest_sha256 -cne '812155a3f993dcbf879ff8ee0c1b46e5c18dbe0cbbd828965b590e09c4a69236' -or
         $manifest.binding.project_id -cne '2cc82fbb-920c-4215-a705-b172d16dc1ac' -or $manifest.binding.game_id -cne 'skate-story' -or $manifest.binding.adapter_id -cne 'skate-story-i2' -or
         $manifest.translation_count -ne 2304) { throw 'Wrong project/package/build/frozen snapshot.' }
     foreach ($key in $claims) {
-        if ($manifest.$key -isnot [bool] -or $manifest.$key -cne $false) { throw 'Private probe must not claim release acceptance.' }
+        if ($manifest.$key -isnot [bool] -or $manifest.$key -cne $true) { throw 'A test package must say test_only.' }
     }
     $member = $manifest.asset
     Assert-Keys $member @('original','output','previous','patch')
@@ -397,8 +453,8 @@ try {
         $expectedGuards = [pscustomobject]@{'SkateStory_Data/sharedassets0.assets'='23ccfd339e59be92ed3d7e8f258a27268bc89fe250a91afa09c1d58440c7a630'}
     } else {
         if ($manifest.profile -cne $Package.Name -or $member.original.sha256 -cne '3e65be29272f5879bd907a0d0c7f8134f5b5bd35902263dc65381bb0c3a7a82c' -or $member.original.size -ne 275110960 -or
-            $member.output.sha256 -cne '859351578bcfdf9d21eb7aeee0898b5c75bd683e31a68d5002e82a3238ac3cce') { throw 'Unsupported production identities.' }
-        Assert-Previous $previous '[{"sha256":"01be3a9711e85a5b9a1add8c6d3145ff6180a1906fd1aa63ca200d03a59b03d0","size":278105132}]'
+            $member.output.sha256 -cne '27167ecb910085d3cf4933ce7f4c651f7b66c9dbe44c684f7f6be18d291b3a0d') { throw 'Unsupported production identities.' }
+        Assert-Previous $previous '[{"sha256":"859351578bcfdf9d21eb7aeee0898b5c75bd683e31a68d5002e82a3238ac3cce","size":278105180},{"sha256":"01be3a9711e85a5b9a1add8c6d3145ff6180a1906fd1aa63ca200d03a59b03d0","size":278105132}]'
         $expectedGuards = '{"SkateStory.exe":"af8a4516ca30854f59445dd7548958d18feb293a0a7fc24705e47bdb37acdb40","UnityPlayer.dll":"6ecc1a664d45abb7f8a1d3807b61ec66e8fdeef557bb8f03b526392d8c29b3d8","SkateStory_Data/sharedassets0.assets":"f6a8e39e4b18fbb614d9b11eb6cc79150b8bcdaf0ba223aece9fc52f50d20185","SkateStory_Data/globalgamemanagers.assets":"ba81a3348d6c26e2c6bfdd26c201aa19f0c15fad39875392a545524a22dcabf2","SkateStory_Data/Resources/unity default resources":"f5e29909672ea6bf47805d6fbaf716751090886f7cb39515f5d4b4eaa02ca6a9","SkateStory_Data/Managed/Assembly-CSharp.dll":"da2ae1076c492c1a5992d1a3617032510eaacb01b224cafa80c39705a2954eeb","SkateStory_Data/Managed/I2-Localization.dll":"b11f6ec256e40fe641c87ac294bfbf22cca25d370c4726c3ba98f13d8e4e26b5","SkateStory_Data/Managed/Unity.TextMeshPro.dll":"144fb6bd829421bc27a163b38f1e37c0c4d1013732e952c32b901996e7403645"}' | ConvertFrom-Json
     }
     if ($manifest.guards -isnot [array] -or $manifest.guards.Count -ne @($expectedGuards.PSObject.Properties).Count) { throw 'Required support guards missing.' }

@@ -4,3 +4,5 @@ release-assets/
 *.sqlite*
 *.db
 .env*
+.release-build.json
+.release-provisional.json

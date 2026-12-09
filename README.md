@@ -5,21 +5,21 @@
 <p align="center">ม็อดแปลไทยจากแฟนเกม เพิ่มภาษาไทยเป็นภาษาใหม่ ภาษาเดิมยังเลือกได้<br>
 <sub>Fan-made Thai translation mod for Skate Story on Steam (Windows). It adds Thai as a new in-game language.</sub></p>
 
-<h2 align="center"><a href="https://github.com/j4cke7/skate-story-thai/releases/download/v1.0.2-build21628663/Skate-Story-Thai-build21628663.zip">⬇️ ดาวน์โหลดม็อด (.zip, 1.6 MiB)</a></h2>
+<h2 align="center"><a href="https://github.com/j4cke7/skate-story-thai/releases/download/v1.0.3-build21628663/Skate-Story-Thai-build21628663-v1.0.3.zip">⬇️ ดาวน์โหลดม็อด (.zip, 1.6 MiB)</a></h2>
 
 <p align="center">
-<b>รุ่น 1.0.2</b> · อัปเดต 28 ต.ค. 2569 · ใช้กับ Steam (Windows) build 21628663<br>
+<b>รุ่น 1.0.3</b> · อัปเดต 9 ธ.ค. 2569 · ใช้กับ Steam (Windows) build 21628663<br>
 <sub>ใช้ลิงก์นี้เท่านั้น ปุ่ม Code สีเขียวของ GitHub ไม่ใช่ไฟล์ม็อด</sub>
 </p>
 
 <p align="center">
-<a href="#ติดตั้ง">วิธีติดตั้ง</a> · <a href="https://github.com/j4cke7/skate-story-thai/releases/tag/v1.0.2-build21628663">มีอะไรใหม่</a> · <a href="https://store.steampowered.com/app/1263240/Skate_Story/">หน้าเกมบน Steam</a> · <a href="https://github.com/j4cke7/skate-story-thai/issues">แจ้งปัญหา</a> · <a href="https://github.com/j4cke7">ม็อดเกมอื่น</a>
+<a href="#ติดตั้ง">วิธีติดตั้ง</a> · <a href="https://github.com/j4cke7/skate-story-thai/releases/tag/v1.0.3-build21628663">มีอะไรใหม่</a> · <a href="https://store.steampowered.com/app/1263240/Skate_Story/">หน้าเกมบน Steam</a> · <a href="https://github.com/j4cke7/skate-story-thai/issues">แจ้งปัญหา</a> · <a href="https://github.com/j4cke7">ม็อดเกมอื่น</a>
 </p>
 
 ## ติดตั้ง
 
 1. ปิดเกม แล้วแตกไฟล์ ZIP ทั้งหมดไว้ที่ไหนก็ได้ อย่าเปิด `Install.cmd` จากในไฟล์ ZIP โดยตรง
-2. ดับเบิลคลิก `Install.cmd` แล้วรอจนขึ้นว่าเสร็จ ถ้าตัวติดตั้งหาเกมไม่เจอ จะเปิดหน้าต่างให้เลือกโฟลเดอร์เกม
+2. ดับเบิลคลิก `Install.cmd` แล้วรอจนขึ้นว่าเสร็จ ถ้าตัวติดตั้งหาเกมไม่เจอ จะเปิดหน้าต่างให้เลือกโฟลเดอร์เกม มีรุ่นเก่า (1.0.0 ถึง 1.0.2) ติดตั้งอยู่ก็ติดตั้งทับได้เลย ไม่ต้องถอนก่อน
 3. เปิดเกม ไปที่ **Settings** แล้วเลือกภาษา **ภาษาไทย**
 
 ## ถอนม็อด
@@ -41,7 +41,7 @@
 <summary><b>ตรวจไฟล์และสัญญาอนุญาต</b></summary>
 
 - ตัวติดตั้งเป็นสคริปต์ PowerShell ที่อ่านได้: [Patch.ps1](source/Patch.ps1)
-- SHA-256 ของ ZIP: `d923c0a32145075e1511bd1bd103e7d7e157e6d0938712931314dca38ce123a6`
+- SHA-256 ของ ZIP: `e1d66a69225d2a34d208b195feb4f7e2dd0fb74c7378030b9e94209963e13a29`
 - [สัญญาอนุญาตฟอนต์](licenses/): Trirong, Taviraj, Mitr ใช้ SIL OFL 1.1 และดัดแปลงให้วรรณยุกต์ไม่ทับสระ
 
 </details>
