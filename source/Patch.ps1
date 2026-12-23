@@ -417,7 +417,7 @@ try {
     Assert-Keys $manifest.binding @('project_id','game_id','adapter_id')
     if ($manifest.schema -cne $Package.Schema -or $manifest.status -cne $Package.Status -or
         $manifest.appid -cne '1263240' -or $manifest.buildid -cne '21628663' -or $manifest.mode -cne 'data-only:th' -or
-        $manifest.target -cne 'SkateStory_Data/resources.assets' -or $manifest.preview_manifest_sha256 -cne '812155a3f993dcbf879ff8ee0c1b46e5c18dbe0cbbd828965b590e09c4a69236' -or
+        $manifest.target -cne 'SkateStory_Data/resources.assets' -or $manifest.preview_manifest_sha256 -cne '1615db195f9dcb50baf9cfe08556a88c483fe4e144d9cdaa3b9db110f7536401' -or
         $manifest.binding.project_id -cne '2cc82fbb-920c-4215-a705-b172d16dc1ac' -or $manifest.binding.game_id -cne 'skate-story' -or $manifest.binding.adapter_id -cne 'skate-story-i2' -or
         $manifest.translation_count -ne 2304) { throw 'Wrong project/package/build/frozen snapshot.' }
     foreach ($key in $claims) {
@@ -453,8 +453,8 @@ try {
         $expectedGuards = [pscustomobject]@{'SkateStory_Data/sharedassets0.assets'='23ccfd339e59be92ed3d7e8f258a27268bc89fe250a91afa09c1d58440c7a630'}
     } else {
         if ($manifest.profile -cne $Package.Name -or $member.original.sha256 -cne '3e65be29272f5879bd907a0d0c7f8134f5b5bd35902263dc65381bb0c3a7a82c' -or $member.original.size -ne 275110960 -or
-            $member.output.sha256 -cne '27167ecb910085d3cf4933ce7f4c651f7b66c9dbe44c684f7f6be18d291b3a0d') { throw 'Unsupported production identities.' }
-        Assert-Previous $previous '[{"sha256":"859351578bcfdf9d21eb7aeee0898b5c75bd683e31a68d5002e82a3238ac3cce","size":278105180},{"sha256":"01be3a9711e85a5b9a1add8c6d3145ff6180a1906fd1aa63ca200d03a59b03d0","size":278105132}]'
+            $member.output.sha256 -cne '0be2d3519cca2250e589d6940ad694aa413a541fe26cf873927e3afb6266842b') { throw 'Unsupported production identities.' }
+        Assert-Previous $previous '[{"sha256":"01be3a9711e85a5b9a1add8c6d3145ff6180a1906fd1aa63ca200d03a59b03d0","size":278105132},{"sha256":"859351578bcfdf9d21eb7aeee0898b5c75bd683e31a68d5002e82a3238ac3cce","size":278105180},{"sha256":"27167ecb910085d3cf4933ce7f4c651f7b66c9dbe44c684f7f6be18d291b3a0d","size":278105516}]'
         $expectedGuards = '{"SkateStory.exe":"af8a4516ca30854f59445dd7548958d18feb293a0a7fc24705e47bdb37acdb40","UnityPlayer.dll":"6ecc1a664d45abb7f8a1d3807b61ec66e8fdeef557bb8f03b526392d8c29b3d8","SkateStory_Data/sharedassets0.assets":"f6a8e39e4b18fbb614d9b11eb6cc79150b8bcdaf0ba223aece9fc52f50d20185","SkateStory_Data/globalgamemanagers.assets":"ba81a3348d6c26e2c6bfdd26c201aa19f0c15fad39875392a545524a22dcabf2","SkateStory_Data/Resources/unity default resources":"f5e29909672ea6bf47805d6fbaf716751090886f7cb39515f5d4b4eaa02ca6a9","SkateStory_Data/Managed/Assembly-CSharp.dll":"da2ae1076c492c1a5992d1a3617032510eaacb01b224cafa80c39705a2954eeb","SkateStory_Data/Managed/I2-Localization.dll":"b11f6ec256e40fe641c87ac294bfbf22cca25d370c4726c3ba98f13d8e4e26b5","SkateStory_Data/Managed/Unity.TextMeshPro.dll":"144fb6bd829421bc27a163b38f1e37c0c4d1013732e952c32b901996e7403645"}' | ConvertFrom-Json
     }
     if ($manifest.guards -isnot [array] -or $manifest.guards.Count -ne @($expectedGuards.PSObject.Properties).Count) { throw 'Required support guards missing.' }
